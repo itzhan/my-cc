@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+!.env.example
+.runtime-macmini
+target
+**/node_modules
+web-macmini/dist
+mac-cluster-relay/runtime
+*.log
+.DS_Store

@@ -1,0 +1,17 @@
+(version 1)
+
+;; Minimal macOS Seatbelt sandbox profile for Claude CLI subprocesses spawned by node-agent.
+;; Customize HOME path if the runner user is not /Users/ccrunner.
+(allow default)
+
+;; Deny access to sensitive local directories outside the runner's isolated workspaces.
+(deny file-read*
+  (subpath "/Users/ccrunner/.ssh")
+  (subpath "/Users/ccrunner/Documents")
+  (subpath "/Users/ccrunner/Desktop")
+  (subpath "/Users/ccrunner/Downloads"))
+
+;; Prevent prompt-injected processes from probing private LAN / Tailscale control plane.
+;; Note: sandbox-exec IP filtering supports literal hosts/subnets depending on macOS version.
+;; Pair this with pf firewall rules for strict egress CIDR blocking in production.
+(deny network-outbound (remote ip "localhost:*"))

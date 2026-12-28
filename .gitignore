@@ -1,0 +1,32 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+.credentials.json
+credentials.json
+
+# Runtime state & logs
+.runtime-macmini/
+mac-cluster-relay/runtime/
+*.log
+*.pid
+
+# Build & dependencies
+/target/
+**/node_modules/
+web-macmini/dist/
+dist/
+
+# OS / Editor / Agent dirs
+.DS_Store
+.vscode/
+.idea/
+.claude/
+.cursor/
+.codex/
+.agents/
+*.swp
+*.bak*

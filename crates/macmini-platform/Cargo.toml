@@ -1,0 +1,38 @@
+[package]
+name = "macmini-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kin-macmini"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+compact_str.workspace = true
+dashmap.workspace = true
+deadpool-postgres.workspace = true
+futures-util.workspace = true
+http.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+scheduler-core.workspace = true
+scheduler-daemon.workspace = true
+scheduler-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+hex.workspace = true

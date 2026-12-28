@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: macmini_platform
+      POSTGRES_USER: macmini
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      TZ: Asia/Shanghai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U macmini -d macmini_platform"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  kin-macmini:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${HOST_PORT:-18787}:18787"
+    environment:
+      LISTEN_ADDR: 0.0.0.0:18787
+      DEFAULT_POOL_ID: ${DEFAULT_POOL_ID:-default}
+      LEASE_TTL_MS: ${LEASE_TTL_MS:-120000}
+      HEARTBEAT_TIMEOUT_MS: ${HEARTBEAT_TIMEOUT_MS:-30000}
+      MAX_SWITCH_ATTEMPTS: ${MAX_SWITCH_ATTEMPTS:-3}
+      REQUIRE_AUTH: ${REQUIRE_AUTH:-1}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      AUTH_MAX_FAILS: ${AUTH_MAX_FAILS:-5}
+      AUTH_WINDOW_SECS: ${AUTH_WINDOW_SECS:-60}
+      AUTH_LOCKOUT_SECS: ${AUTH_LOCKOUT_SECS:-900}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?INTERNAL_TOKEN is required}
+      NODE_TOKEN: ${NODE_TOKEN:?NODE_TOKEN is required}
+      GATEWAY_API_KEY: ${GATEWAY_API_KEY:?GATEWAY_API_KEY is required}
+      DATABASE_URL: postgres://macmini:${POSTGRES_PASSWORD}@postgres:5432/macmini_platform
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-127.0.0.1,localhost,postgres,100.64.0.0/10}
+      STATIC_DIR: /app/web-macmini/dist
+      RUST_LOG: ${RUST_LOG:-info}
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - internal
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
+    driver: bridge

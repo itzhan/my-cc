@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/scheduler/credential-health",
+    "crates/scheduler/scheduler-proto",
+    "crates/scheduler/scheduler-core",
+    "crates/scheduler/scheduler-daemon",
+    "crates/macmini-platform",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+credential-health = { path = "crates/scheduler/credential-health" }
+scheduler-proto = { path = "crates/scheduler/scheduler-proto" }
+scheduler-core = { path = "crates/scheduler/scheduler-core" }
+scheduler-daemon = { path = "crates/scheduler/scheduler-daemon" }
+
+arc-swap = "1.7"
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "ws"] }
+bytes = "1"
+compact_str = { version = "0.9", features = ["serde"] }
+dashmap = "6.1"
+deadpool-postgres = "0.14"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hex = "0.4"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "http2", "server", "tokio"] }
+parking_lot = "0.12"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls", "socks", "stream", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+smallvec = "1.15"
+subtle = "2.6"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
+uuid = { version = "1", features = ["v4"] }
+
+[workspace.lints.clippy]
+byte_char_slices = "allow"
+chunks_exact_to_as_chunks = "allow"
+collapsible_if = "allow"
+collapsible_match = "allow"
+large_enum_variant = "allow"
+manual_contains = "allow"
+manual_is_multiple_of = "allow"
+needless_late_init = "allow"
+question_mark = "allow"
+result_large_err = "allow"
+some_filter = "allow"
+unnecessary_sort_by = "allow"
+unnecessary_unwrap = "allow"
+useless_concat = "allow"
+useless_conversion = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

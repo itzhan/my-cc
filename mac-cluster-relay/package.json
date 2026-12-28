@@ -1,0 +1,18 @@
+{
+  "name": "mac-cluster-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Mac mini cluster relay: vm2api-derived platform scheduler + forwarding gateway + clean Orca/Paseo-style single-node executor",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start:gateway": "node packages/gateway/main.mjs",
+    "start:node-agent": "node packages/node-agent/main.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.358"
+  }
+}

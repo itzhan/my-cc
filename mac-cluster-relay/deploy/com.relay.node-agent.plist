@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.relay.node-agent</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/node</string>
+    <string>/Users/ccrunner/mac-cluster-relay/packages/node-agent/main.mjs</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>NODE_ID</key>
+    <string>macmini-01</string>
+    <key>GATEWAY_URL</key>
+    <string>wss://gateway.internal.example/ws/node</string>
+    <key>NODE_TOKEN</key>
+    <string>REPLACE_WITH_NODE_TOKEN</string>
+    <key>POOL_ID</key>
+    <string>default</string>
+    <key>MAX_CONCURRENCY</key>
+    <string>2</string>
+    <key>SESSION_IDLE_TTL_MS</key>
+    <string>300000</string>
+    <key>AUTH_MODE</key>
+    <string>keychain_local</string>
+    <key>CLAUDE_BIN</key>
+    <string>/opt/homebrew/bin/claude</string>
+    <key>CLAUDE_SANDBOX_PROFILE</key>
+    <string>/Users/ccrunner/mac-cluster-relay/deploy/claude.sb</string>
+  </dict>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/ccrunner/mac-cluster-relay</string>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ExitTimeOut</key>
+  <integer>15</integer>
+  <key>Umask</key>
+  <integer>63</integer>
+
+  <key>StandardOutPath</key>
+  <string>/Users/ccrunner/.mac-relay/logs/node-agent.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/ccrunner/.mac-relay/logs/node-agent.err.log</string>
+</dict>
+</plist>
