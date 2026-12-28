@@ -2,10 +2,22 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   flexRender,
   getCoreRowModel,
+  getPaginationRowModel,
   useReactTable,
   type ColumnDef,
+  type PaginationState,
 } from '@tanstack/react-table'
-import { Download, RefreshCw, Search, Users, X } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Download,
+  RefreshCw,
+  Search,
+  Users,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -61,6 +73,8 @@ const PROTO_OPTIONS = [
   { id: 'playground', label: 'playground' },
 ]
 
+const PAGE_SIZE_OPTIONS = [10, 30, 50, 100] as const
+
 function csvEscape(v: unknown): string {
   const s = v == null ? '' : String(v)
   if (s.includes(',') || s.includes('"') || s.includes('\n')) {
@@ -98,11 +112,23 @@ export function LogsPage({
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
   const [selected, setSelected] = useState<RequestLogEntry | null>(null)
+  const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 })
 
   useEffect(() => {
     const t = setTimeout(() => setSearchQuery(searchInput.trim()), 250)
     return () => clearTimeout(t)
   }, [searchInput])
+
+  useEffect(() => {
+    setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }))
+  }, [kind, protocol, session, searchQuery])
+
+  useEffect(() => {
+    setPagination((prev) => {
+      const maxPage = Math.max(0, Math.ceil(logs.length / prev.pageSize) - 1)
+      return prev.pageIndex > maxPage ? { ...prev, pageIndex: maxPage } : prev
+    })
+  }, [logs.length])
 
   const buildQs = useCallback(
     (limit: number) => {
@@ -375,8 +401,16 @@ export function LogsPage({
   const table = useReactTable({
     data: logs,
     columns,
+    state: { pagination },
+    onPaginationChange: setPagination,
+    autoResetPageIndex: false,
     getCoreRowModel: getCoreRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
   })
+
+  const pageCount = Math.max(1, table.getPageCount())
+  const startRow = logs.length === 0 ? 0 : pagination.pageIndex * pagination.pageSize + 1
+  const endRow = Math.min(logs.length, (pagination.pageIndex + 1) * pagination.pageSize)
 
   return (
     <div className='space-y-5'>
@@ -546,6 +580,84 @@ export function LogsPage({
               )}
             </TableBody>
           </Table>
+        </div>
+
+        {/* Pagination Bar */}
+        <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border/50 px-5 py-3 text-xs'>
+          <div className='flex flex-wrap items-center gap-3 text-muted-foreground'>
+            <span className='tabular-nums'>
+              共 <strong className='font-medium text-foreground'>{logs.length}</strong> 条 · 当前{' '}
+              <strong className='font-medium text-foreground'>
+                {startRow}–{endRow}
+              </strong>
+            </span>
+            <div className='inline-flex items-center gap-1.5'>
+              <span>每页</span>
+              <div className='inline-flex gap-0.5 rounded-lg bg-muted/60 p-0.5'>
+                {PAGE_SIZE_OPTIONS.map((size) => (
+                  <button
+                    key={size}
+                    type='button'
+                    onClick={() => setPagination({ pageIndex: 0, pageSize: size })}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors ${
+                      pagination.pageSize === size
+                        ? 'bg-card text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {size}
+                  </button>
+                ))}
+              </div>
+              <span>条</span>
+            </div>
+          </div>
+
+          <div className='flex items-center gap-1.5'>
+            <Button
+              variant='secondary'
+              size='icon'
+              className='h-8 w-8 rounded-lg'
+              disabled={!table.getCanPreviousPage()}
+              onClick={() => table.setPageIndex(0)}
+              title='首页'
+            >
+              <ChevronsLeft className='h-3.5 w-3.5' />
+            </Button>
+            <Button
+              variant='secondary'
+              size='icon'
+              className='h-8 w-8 rounded-lg'
+              disabled={!table.getCanPreviousPage()}
+              onClick={() => table.previousPage()}
+              title='上一页'
+            >
+              <ChevronLeft className='h-3.5 w-3.5' />
+            </Button>
+            <span className='min-w-[76px] text-center text-[11.5px] font-medium tabular-nums'>
+              {pagination.pageIndex + 1} / {pageCount} 页
+            </span>
+            <Button
+              variant='secondary'
+              size='icon'
+              className='h-8 w-8 rounded-lg'
+              disabled={!table.getCanNextPage()}
+              onClick={() => table.nextPage()}
+              title='下一页'
+            >
+              <ChevronRight className='h-3.5 w-3.5' />
+            </Button>
+            <Button
+              variant='secondary'
+              size='icon'
+              className='h-8 w-8 rounded-lg'
+              disabled={!table.getCanNextPage()}
+              onClick={() => table.setPageIndex(pageCount - 1)}
+              title='末页'
+            >
+              <ChevronsRight className='h-3.5 w-3.5' />
+            </Button>
+          </div>
         </div>
       </div>
 
