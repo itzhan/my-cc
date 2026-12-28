@@ -251,6 +251,8 @@ pub struct Overview1hStats {
     pub cache_read_tokens: u64,
     pub cache_create_tokens: u64,
     pub cache_hit_pct: Option<f64>,
+    pub warm_requests: u64,
+    pub warm_cache_hit_pct: Option<f64>,
     pub stream_count: u64,
     pub stream_ratio_pct: Option<f64>,
     pub sticky_hits: u64,
@@ -853,7 +855,10 @@ impl PgStore {
                     COALESCE(SUM(cache_read_tokens), 0)::BIGINT,
                     COALESCE(SUM(cache_create_tokens), 0)::BIGINT,
                     COUNT(*) FILTER (WHERE is_stream)::BIGINT,
-                    COUNT(*) FILTER (WHERE sticky_hit)::BIGINT
+                    COUNT(*) FILTER (WHERE sticky_hit)::BIGINT,
+                    COUNT(*) FILTER (WHERE cache_read_tokens > 0)::BIGINT,
+                    COALESCE(SUM(cache_read_tokens) FILTER (WHERE cache_read_tokens > 0), 0)::BIGINT,
+                    COALESCE(SUM(input_tokens + cache_read_tokens + cache_create_tokens) FILTER (WHERE cache_read_tokens > 0), 0)::BIGINT
                  FROM request_logs
                  WHERE ts_ms >= $1",
                 &[&since_1h, &since_60s],
@@ -882,6 +887,9 @@ impl PgStore {
         let cache_create_tokens = (agg.get::<_, i64>(19)).max(0) as u64;
         let stream_count = (agg.get::<_, i64>(20)).max(0) as u64;
         let sticky_hits = (agg.get::<_, i64>(21)).max(0) as u64;
+        let warm_requests = (agg.get::<_, i64>(22)).max(0) as u64;
+        let warm_cache_read = (agg.get::<_, i64>(23)).max(0) as u64;
+        let warm_total_in = (agg.get::<_, i64>(24)).max(0) as u64;
         let total_in_all = input_tokens + cache_read_tokens + cache_create_tokens;
 
         // Model family breakdown
@@ -990,6 +998,8 @@ impl PgStore {
             cache_read_tokens,
             cache_create_tokens,
             cache_hit_pct: (total_in_all > 0).then(|| (cache_read_tokens as f64 / total_in_all as f64) * 100.0),
+            warm_requests,
+            warm_cache_hit_pct: (warm_total_in > 0).then(|| (warm_cache_read as f64 / warm_total_in as f64) * 100.0),
             stream_count,
             stream_ratio_pct: (requests > 0).then(|| (stream_count as f64 / requests as f64) * 100.0),
             sticky_hits,

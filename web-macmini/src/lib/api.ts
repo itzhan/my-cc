@@ -210,6 +210,8 @@ export interface Overview1hStats {
   cache_read_tokens: number
   cache_create_tokens: number
   cache_hit_pct: number | null
+  warm_requests: number
+  warm_cache_hit_pct: number | null
   stream_count: number
   stream_ratio_pct: number | null
   sticky_hits: number

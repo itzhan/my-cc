@@ -306,7 +306,9 @@ export function OverviewPage({
 
           <div className='rounded-2xl bg-muted/40 p-4'>
             <div className='flex items-center justify-between text-xs'>
-              <span className='font-medium text-muted-foreground'>近 1h 请求 · 缓存 {fmtPct(sla?.cache_hit_pct)}</span>
+              <span className='font-medium text-muted-foreground'>
+                近 1h 请求 · 非首轮缓存 {fmtPct(sla?.warm_cache_hit_pct)}
+              </span>
               <span className='font-semibold tabular-nums'>{req1h}</span>
             </div>
             <div className='mt-2.5 flex items-baseline justify-between'>
@@ -381,9 +383,10 @@ export function OverviewPage({
             sub={`流式 ${sla?.stream_count ?? 0}`}
           />
           <SlaTile
-            label='缓存命中'
-            value={fmtPct(sla?.cache_hit_pct)}
-            sub={`读 ${(sla?.cache_read_tokens ?? 0).toLocaleString()} · 写 ${(sla?.cache_create_tokens ?? 0).toLocaleString()}`}
+            label='缓存命中（非首轮）'
+            value={fmtPct(sla?.warm_cache_hit_pct ?? sla?.cache_hit_pct)}
+            sub={`含冷启 ${fmtPct(sla?.cache_hit_pct)} · 读 ${(sla?.cache_read_tokens ?? 0).toLocaleString()} · 写 ${(sla?.cache_create_tokens ?? 0).toLocaleString()}`}
+            tone={(sla?.warm_cache_hit_pct ?? 100) >= 85 ? 'ok' : 'warn'}
           />
           <SlaTile
             label='粘性调度'

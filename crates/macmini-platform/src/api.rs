@@ -420,12 +420,29 @@ fn extract_trailing_tool_results(body: &Value) -> Vec<Value> {
         .collect()
 }
 
-fn extract_session_from_metadata(body: &Value) -> Option<String> {
+fn session_isolation_fp(model_hint: Option<&str>, system_text: Option<&str>) -> String {
+    let model_norm = model_hint.unwrap_or("").trim().to_ascii_lowercase();
+    let sys_head: String = system_text.unwrap_or("").chars().take(512).collect();
+    let mut fp = Sha256::new();
+    fp.update(model_norm.as_bytes());
+    fp.update(b"\0");
+    fp.update(sys_head.as_bytes());
+    hex::encode(fp.finalize())[..8].to_owned()
+}
+
+fn extract_session_from_metadata(
+    body: &Value,
+    model_hint: Option<&str>,
+    system_text: Option<&str>,
+) -> Option<String> {
     let raw = body.pointer("/metadata/user_id")?.as_str()?.trim();
     if raw.is_empty() {
         return None;
     }
+    let fp8 = session_isolation_fp(model_hint, system_text);
     // Official Claude Code JSON string format: {"device_id":"...","session_id":"..."}
+    // Append a short (model, system_prefix) fingerprint so auxiliary Haiku / classifier
+    // calls sharing the same metadata session_id never collide with the main conversation.
     if raw.starts_with('{')
         && let Ok(parsed) = serde_json::from_str::<Value>(raw)
         && let Some(sid) = parsed
@@ -434,17 +451,19 @@ fn extract_session_from_metadata(body: &Value) -> Option<String> {
             .map(str::trim)
             .filter(|s| !s.is_empty())
     {
-        return Some(format!("cli_{sid}"));
+        return Some(format!("cli_{sid}_{fp8}"));
     }
     // Legacy Claude Code format: user_<hex>_account_<uuid>_session_<uuid>
     if let Some((_, tail)) = raw.rsplit_once("_session_") {
         let tid = tail.trim();
         if !tid.is_empty() {
-            return Some(format!("cli_{tid}"));
+            return Some(format!("cli_{tid}_{fp8}"));
         }
     }
     let mut h = Sha256::new();
     h.update(raw.as_bytes());
+    h.update(b"\0");
+    h.update(fp8.as_bytes());
     Some(hex::encode(h.finalize())[..24].to_owned())
 }
 
@@ -453,6 +472,8 @@ fn extract_session_id(
     body: &Value,
     trailing_tool_results: &[Value],
     hub: &NodeHub,
+    model_hint: Option<&str>,
+    system_text: Option<&str>,
 ) -> String {
     if let Some(s) = headers
         .get("x-session-id")
@@ -479,7 +500,7 @@ fn extract_session_id(
             return sess_id;
         }
     }
-    if let Some(s) = extract_session_from_metadata(body) {
+    if let Some(s) = extract_session_from_metadata(body, model_hint, system_text) {
         return s;
     }
     if let Some(msgs) = body.get("messages").and_then(Value::as_array)
@@ -488,6 +509,7 @@ fn extract_session_id(
             .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
     {
         let seed = json!({
+            "model": model_hint.unwrap_or(""),
             "sys": body.get("system").unwrap_or(&Value::Null),
             "first": first_user.get("content").unwrap_or(&Value::Null),
         })
@@ -996,6 +1018,8 @@ async fn handle_api_overview(State(state): State<AppState>, headers: HeaderMap) 
                     + sum.total_cache_create_tokens;
                 (tot > 0).then(|| (sum.total_cache_read_tokens as f64 / tot as f64) * 100.0)
             },
+            warm_requests: 0,
+            warm_cache_hit_pct: None,
             stream_count: 0,
             stream_ratio_pct: None,
             sticky_hits: 0,
@@ -2305,7 +2329,15 @@ async fn handle_openai_chat_completions(
     let pseudo_body = json!({ "messages": messages });
     let trailing_tool_results = extract_trailing_tool_results(&pseudo_body);
     let is_resume_tools = !trailing_tool_results.is_empty();
-    let session_id = extract_session_id(&headers, &body, &trailing_tool_results, &state.hub);
+    let model_hint = body.get("model").and_then(Value::as_str);
+    let session_id = extract_session_id(
+        &headers,
+        &body,
+        &trailing_tool_results,
+        &state.hub,
+        model_hint,
+        system_text.as_deref(),
+    );
     let review_text = extract_user_review_text(&pseudo_body, &prompt);
 
     let conc_guard = match state.risk.preflight(&tenant, &session_id, &review_text, body_bytes) {
@@ -2481,7 +2513,16 @@ async fn handle_turn_dispatch(
         }
     });
 
-    let session_id = extract_session_id(&headers, &body, &trailing_tool_results, &state.hub);
+    let system_text = extract_system_text(&body);
+    let model_hint = body.get("model").and_then(Value::as_str);
+    let session_id = extract_session_id(
+        &headers,
+        &body,
+        &trailing_tool_results,
+        &state.hub,
+        model_hint,
+        system_text.as_deref(),
+    );
 
     // Defensive preflight gate: bans, content safety, duplicate flood, RPM limit, and RAII concurrency guard.
     let review_text = extract_user_review_text(&body, &prompt);
@@ -2549,7 +2590,6 @@ async fn handle_turn_dispatch(
         .unwrap_or(fallback_default);
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
 
-    let system_text = extract_system_text(&body);
     let system_mode = body
         .get("system_mode")
         .and_then(Value::as_str)

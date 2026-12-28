@@ -198,6 +198,7 @@ export class ClaudeAgentSdkSession {
     this._pauseFallbackTimer = null
     this._streamedTextThisTurn = false
     this._turnUsage = {}
+    this._sawStreamUsage = false
     this._loopPromise = null
   }
 
@@ -208,6 +209,7 @@ export class ClaudeAgentSdkSession {
     this._sawStopReasonToolUse = false
     this._streamedTextThisTurn = false
     this._turnUsage = {}
+    this._sawStreamUsage = false
     if (this._pauseFallbackTimer) {
       clearTimeout(this._pauseFallbackTimer)
       this._pauseFallbackTimer = null
@@ -465,7 +467,10 @@ export class ClaudeAgentSdkSession {
         if (msg.type === 'stream_event' && msg.event) {
           const ev = msg.event
           if (ev.type === 'message_start' && ev.message?.usage) {
-            this._turnUsage = { ...this._turnUsage, ...ev.message.usage }
+            // Reset per API call so resumed tool turns report exact single-call context size
+            // instead of accumulating prior tool legs (which caused false 169K compactions).
+            this._turnUsage = { ...ev.message.usage }
+            this._sawStreamUsage = true
           } else if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
             if (this.toolMode === 'remote') {
               this._expectedToolBlockCount += 1
@@ -479,7 +484,10 @@ export class ClaudeAgentSdkSession {
             }
           } else if (ev.type === 'message_delta') {
             if (ev.usage) {
-              this._turnUsage = { ...this._turnUsage, ...ev.usage }
+              for (const [k, v] of Object.entries(ev.usage)) {
+                if (v !== undefined && v !== null) this._turnUsage[k] = v
+              }
+              this._sawStreamUsage = true
             }
             if (this.toolMode === 'remote' && ev.delta?.stop_reason === 'tool_use') {
               this._sawStopReasonToolUse = true
@@ -544,6 +552,10 @@ export class ClaudeAgentSdkSession {
         }
 
         if (msg.type === 'result') {
+          const finalUsage =
+            this._sawStreamUsage && Object.keys(this._turnUsage).length > 0
+              ? { ...this._turnUsage }
+              : msg.usage || null
           this.pausedTool = false
           this._pausedToolIds = []
           this._currentTurn = null
@@ -573,7 +585,7 @@ export class ClaudeAgentSdkSession {
               payload: {
                 cli_session_uuid: this.cliSessionUuid,
                 stop_reason: msg.stop_reason || 'end_turn',
-                usage: msg.usage || null,
+                usage: finalUsage,
               },
             })
           }
