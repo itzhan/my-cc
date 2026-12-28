@@ -194,6 +194,9 @@ export class LocalSessionPool {
 
     // If tool mode changed or a previous remote turn was abandoned mid-tool_use, restart cleanly.
     if (record.driver && (record.toolMode !== requestedToolMode || record.state === 'paused_tool')) {
+      console.warn(
+        `[session-pool] resetting session sid=${sessionId} reason=${record.state === 'paused_tool' ? 'runTurn_on_paused_tool' : 'tool_mode_changed'} prevMode=${record.toolMode} nextMode=${requestedToolMode}`,
+      )
       await record.driver.close()
       record.driver = null
       record.toolMode = requestedToolMode
@@ -289,6 +292,9 @@ export class LocalSessionPool {
 
     const record = this.sessions.get(sessionId)
     if (!record || !record.driver?.alive || record.state !== 'paused_tool' || typeof record.driver.resumeTools !== 'function') {
+      console.warn(
+        `[session-pool] resumeTools fallback_cold sid=${sessionId} hasRecord=${Boolean(record)} alive=${Boolean(record?.driver?.alive)} state=${record?.state || 'none'}`,
+      )
       if (Array.isArray(payload.messages) && payload.messages.length > 0) {
         return this.runTurn({ ...payload, tool_mode: this._resolveToolMode(payload) }, sendFrame)
       }
@@ -360,6 +366,9 @@ export class LocalSessionPool {
 
     // If tool_use_id didn't match the paused batch, fall back cleanly to cold replay if full history is present.
     if (!resumed) {
+      console.warn(
+        `[session-pool] resumeTools unmatched sid=${sessionId} hasMessages=${Array.isArray(payload.messages) && payload.messages.length > 0}`,
+      )
       if (Array.isArray(payload.messages) && payload.messages.length > 0) {
         await record.driver?.close()
         record.driver = null

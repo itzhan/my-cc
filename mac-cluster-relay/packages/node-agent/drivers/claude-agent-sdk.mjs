@@ -85,12 +85,40 @@ function extractBlockText(content) {
   return parts.join('\n')
 }
 
-export function extractTextFromPayload(payload, isColdStart = false) {
-  if (typeof payload.prompt === 'string' && payload.prompt.length > 0 && (!isColdStart || !Array.isArray(payload.messages) || payload.messages.length <= 1)) {
-    return payload.prompt
+function getTrailingNonAssistantMessages(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return []
+  const trailing = []
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m?.role === 'assistant') break
+    trailing.push(m)
   }
+  trailing.reverse()
+  return trailing
+}
+
+function formatTrailingSystemReminder(systemText) {
+  const trimmed = String(systemText || '').trim()
+  if (!trimmed) return ''
+  return `<system-reminder>\n${trimmed}\n</system-reminder>`
+}
+
+export function extractTextFromPayload(payload, isColdStart = false) {
   if (Array.isArray(payload.messages) && payload.messages.length > 0) {
     if (!isColdStart || payload.messages.length === 1) {
+      const trailing = getTrailingNonAssistantMessages(payload.messages)
+      if (trailing.length > 1) {
+        const parts = []
+        for (const m of trailing) {
+          const t = extractBlockText(m?.content).trim()
+          if (!t) continue
+          parts.push(m?.role === 'system' ? formatTrailingSystemReminder(t) : t)
+        }
+        if (parts.length > 0) return parts.join('\n\n')
+      }
+      if (typeof payload.prompt === 'string' && payload.prompt.length > 0 && trailing.every((m) => m?.role !== 'system')) {
+        return payload.prompt
+      }
       const last = payload.messages[payload.messages.length - 1]
       return extractBlockText(last?.content)
     }
@@ -108,36 +136,63 @@ export function extractTextFromPayload(payload, isColdStart = false) {
   return typeof payload.prompt === 'string' ? payload.prompt : ''
 }
 
-function extractToolResultsFromPayload(payload) {
+export function extractToolResultsFromPayload(payload) {
   if (Array.isArray(payload.tool_results) && payload.tool_results.length > 0) {
     return payload.tool_results
   }
   const out = []
-  if (Array.isArray(payload.messages) && payload.messages.length > 0) {
-    const last = payload.messages[payload.messages.length - 1]
-    if (last?.role === 'user' && Array.isArray(last.content)) {
-      for (const b of last.content) {
-        if (b?.type === 'tool_result' && b.tool_use_id) {
-          out.push({
-            tool_use_id: b.tool_use_id,
-            content: b.content ?? '',
-            is_error: Boolean(b.is_error),
-          })
-        }
+  for (const msg of getTrailingNonAssistantMessages(payload.messages)) {
+    if (msg?.role !== 'user' || !Array.isArray(msg.content)) continue
+    for (const b of msg.content) {
+      if (b?.type === 'tool_result' && b.tool_use_id) {
+        out.push({
+          tool_use_id: b.tool_use_id,
+          content: b.content ?? '',
+          is_error: Boolean(b.is_error),
+        })
       }
     }
   }
   return out
 }
 
-function extractTrailingExtraText(payload) {
-  if (!Array.isArray(payload.messages) || payload.messages.length === 0) return ''
-  const last = payload.messages[payload.messages.length - 1]
-  if (last?.role !== 'user' || !Array.isArray(last.content)) return ''
-  return last.content
-    .filter((b) => b?.type === 'text' && typeof b.text === 'string' && b.text.trim())
-    .map((b) => b.text)
-    .join('\n')
+export function extractTrailingExtraText(payload) {
+  const parts = []
+  for (const msg of getTrailingNonAssistantMessages(payload.messages)) {
+    if (msg?.role !== 'user' || !Array.isArray(msg.content)) continue
+    for (const b of msg.content) {
+      if (b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+        parts.push(b.text)
+      }
+    }
+  }
+  return parts.join('\n')
+}
+
+export function extractTrailingSystemText(payload) {
+  const parts = []
+  for (const msg of getTrailingNonAssistantMessages(payload.messages)) {
+    if (msg?.role !== 'system') continue
+    const t = extractBlockText(msg.content).trim()
+    if (t) parts.push(t)
+  }
+  return parts.join('\n\n')
+}
+
+export function appendSystemReminderToToolContent(content, systemText) {
+  const reminder = formatTrailingSystemReminder(systemText)
+  if (!reminder) return content
+  const reminderBlock = { type: 'text', text: reminder }
+  if (typeof content === 'string') {
+    return content.length > 0 ? [{ type: 'text', text: content }, reminderBlock] : [reminderBlock]
+  }
+  if (Array.isArray(content)) {
+    return [...content, reminderBlock]
+  }
+  if (content === null || content === undefined) {
+    return [reminderBlock]
+  }
+  return [{ type: 'text', text: JSON.stringify(content) }, reminderBlock]
 }
 
 export class ClaudeAgentSdkSession {
@@ -661,15 +716,24 @@ export class ClaudeAgentSdkSession {
    */
   resumeTools(payload, emit) {
     if (!this.alive || !this.pausedTool || !this._mcpBridge || this._pausedToolIds.length === 0) {
+      console.warn(
+        `[agent-sdk] resumeTools skipped sid=${this.sessionId} alive=${this.alive} pausedTool=${this.pausedTool} hasBridge=${Boolean(this._mcpBridge)} pausedCount=${this._pausedToolIds.length}`,
+      )
       return Promise.resolve(false)
     }
     const results = extractToolResultsFromPayload(payload)
     if (results.length === 0) {
+      console.warn(
+        `[agent-sdk] resumeTools empty_results sid=${this.sessionId} pausedIds=${this._pausedToolIds.join(',')}`,
+      )
       return Promise.resolve(false)
     }
     const expectedSet = new Set(this._pausedToolIds)
     const matched = results.filter((r) => expectedSet.has(r.tool_use_id))
     if (matched.length === 0) {
+      console.warn(
+        `[agent-sdk] resumeTools id_mismatch sid=${this.sessionId} pausedIds=${this._pausedToolIds.join(',')} receivedIds=${results.map((r) => r.tool_use_id).join(',')}`,
+      )
       return Promise.resolve(false)
     }
 
@@ -679,6 +743,20 @@ export class ClaudeAgentSdkSession {
 
     this._resetTurnState()
     const extraText = extractTrailingExtraText(payload)
+    const trailingSystemText = extractTrailingSystemText(payload)
+    // Attach trailing client `role: "system"` updates (e.g. `# Environment update`)
+    // atomically onto the MCP tool_result payload so they land in the exact same
+    // API call without queuing an unrequested extra turn on `_pump`.
+    let reminderTargetIdx = -1
+    if (trailingSystemText) {
+      for (let i = matched.length - 1; i >= 0; i--) {
+        if (!matched[i].is_error) {
+          reminderTargetIdx = i
+          break
+        }
+      }
+      if (reminderTargetIdx === -1) reminderTargetIdx = matched.length - 1
+    }
     const donePromise = new Promise((resolve) => {
       this._currentTurn = {
         requestId: payload.request_id,
@@ -688,11 +766,16 @@ export class ClaudeAgentSdkSession {
     })
 
     const matchedIds = new Set()
-    for (const tr of matched) {
+    for (let i = 0; i < matched.length; i++) {
+      const tr = matched[i]
       matchedIds.add(tr.tool_use_id)
+      const content =
+        i === reminderTargetIdx
+          ? appendSystemReminderToToolContent(tr.content, trailingSystemText)
+          : tr.content
       this._mcpBridge.resolveToolResult(
         tr.tool_use_id,
-        { content: tr.content, isError: tr.is_error },
+        { content, isError: tr.is_error },
         true,
       )
     }

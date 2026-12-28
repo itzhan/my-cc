@@ -5,6 +5,14 @@ import { createGatewayServer } from '../packages/gateway/server.mjs'
 import { NodeAgent } from '../packages/node-agent/agent.mjs'
 import { buildCleanClaudeEnv } from '../packages/node-agent/env.mjs'
 import { Vm2ApiScheduler } from '../packages/platform-scheduler/engine.mjs'
+import {
+  ClaudeAgentSdkSession,
+  appendSystemReminderToToolContent,
+  extractTextFromPayload,
+  extractToolResultsFromPayload,
+  extractTrailingExtraText,
+  extractTrailingSystemText,
+} from '../packages/node-agent/drivers/claude-agent-sdk.mjs'
 
 async function startCluster({ nodeConfigs, gwOpts = {} }) {
   const gw = createGatewayServer({
@@ -308,4 +316,88 @@ test('E2E client disconnect propagates turn.cancel and releases lease, plus idle
   } finally {
     await cleanup()
   }
+})
+
+test('claude-agent-sdk preserves tool_result resume when trailing role:system messages are present', async () => {
+  const payload = {
+    messages: [
+      { role: 'user', content: 'start services' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'cd gptibo && ls' } },
+          { type: 'tool_use', id: 'toolu_2', name: 'Bash', input: { command: 'curl -s localhost:5175' } },
+        ],
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_1', content: 'compose.yaml' },
+          { type: 'tool_result', tool_use_id: 'toolu_2', content: 'Exit code 1', is_error: true },
+        ],
+      },
+      {
+        role: 'system',
+        content: [{ type: 'text', text: '# Environment update\n - Primary working directory: /a/gptibo (was /a)' }],
+      },
+    ],
+  }
+
+  const results = extractToolResultsFromPayload(payload)
+  assert.equal(results.length, 2)
+  assert.equal(results[0].tool_use_id, 'toolu_1')
+  assert.equal(results[1].tool_use_id, 'toolu_2')
+  assert.equal(results[1].is_error, true)
+  assert.equal(extractTrailingExtraText(payload), '')
+  assert.match(extractTrailingSystemText(payload), /# Environment update/)
+
+  const attached = appendSystemReminderToToolContent('compose.yaml', extractTrailingSystemText(payload))
+  assert.deepEqual(attached, [
+    { type: 'text', text: 'compose.yaml' },
+    { type: 'text', text: '<system-reminder>\n# Environment update\n - Primary working directory: /a/gptibo (was /a)\n</system-reminder>' },
+  ])
+
+  // Verify resumeTools wakes up the paused bridge on toolu_1/toolu_2 and attaches the system reminder
+  // to the last non-error matched tool_result instead of queuing an extra pump message.
+  const resolved = []
+  const pushed = []
+  const session = new ClaudeAgentSdkSession({ sessionId: 's-sys-tail', cwd: '/tmp', model: 'claude-opus-5-6', toolMode: 'remote' })
+  session.alive = true
+  session.pausedTool = true
+  session._pausedToolIds = ['toolu_1', 'toolu_2']
+  session._pump = { push: (m) => pushed.push(m) }
+  session._mcpBridge = {
+    updateTools: () => false,
+    resolveToolResult: (id, res) => {
+      resolved.push({ id, res })
+      if (resolved.length === 2) {
+        queueMicrotask(() => session._currentTurn?.finish())
+      }
+      return true
+    },
+  }
+  const ok = await session.resumeTools(payload, () => {})
+  assert.equal(ok, true)
+  assert.equal(pushed.length, 0)
+  assert.equal(resolved.length, 2)
+  assert.equal(resolved[0].id, 'toolu_1')
+  assert.deepEqual(resolved[0].res.content, attached)
+  assert.equal(resolved[1].id, 'toolu_2')
+  assert.equal(resolved[1].res.content, 'Exit code 1')
+
+  // Verify non-tool trailing role:system message does NOT leak stale tool_result and preserves warm user text.
+  const warmFollowUp = {
+    prompt: 'next task',
+    messages: [
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_old', name: 'Bash', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_old', content: 'old' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+      { role: 'user', content: [{ type: 'text', text: 'next task' }] },
+      { role: 'system', content: [{ type: 'text', text: '# Environment update\n - Primary working directory: /a/new' }] },
+    ],
+  }
+  assert.deepEqual(extractToolResultsFromPayload(warmFollowUp), [])
+  const warmText = extractTextFromPayload(warmFollowUp, false)
+  assert.match(warmText, /next task/)
+  assert.match(warmText, /# Environment update/)
 })

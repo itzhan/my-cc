@@ -393,31 +393,44 @@ fn extract_trailing_tool_results(body: &Value) -> Vec<Value> {
     let Some(msgs) = body.get("messages").and_then(Value::as_array) else {
         return Vec::new();
     };
-    let Some(last) = msgs.last() else {
-        return Vec::new();
-    };
-    if last.get("role").and_then(Value::as_str) != Some("user") {
-        return Vec::new();
-    }
-    let Some(blocks) = last.get("content").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    blocks
-        .iter()
-        .filter(|b| {
-            b.get("type").and_then(Value::as_str) == Some("tool_result")
-                && b.get("tool_use_id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| !s.is_empty())
-        })
-        .map(|b| {
-            json!({
-                "tool_use_id": b.get("tool_use_id").and_then(Value::as_str).unwrap_or(""),
-                "content": b.get("content").cloned().unwrap_or_else(|| json!("")),
-                "is_error": b.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+    // Claude Code v2.1.358+ can append trailing `role: "system"` updates
+    // (e.g. `# Environment update` or slow-command notes) after `tool_result`.
+    // Walk back through all trailing non-assistant messages so remote tool resume
+    // never breaks and drops the warm SDK session.
+    let mut batches: Vec<Vec<Value>> = Vec::new();
+    for msg in msgs.iter().rev() {
+        let role = msg.get("role").and_then(Value::as_str);
+        if role == Some("assistant") {
+            break;
+        }
+        if role != Some("user") {
+            continue;
+        }
+        let Some(blocks) = msg.get("content").and_then(Value::as_array) else {
+            continue;
+        };
+        let trs: Vec<Value> = blocks
+            .iter()
+            .filter(|b| {
+                b.get("type").and_then(Value::as_str) == Some("tool_result")
+                    && b.get("tool_use_id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty())
             })
-        })
-        .collect()
+            .map(|b| {
+                json!({
+                    "tool_use_id": b.get("tool_use_id").and_then(Value::as_str).unwrap_or(""),
+                    "content": b.get("content").cloned().unwrap_or_else(|| json!("")),
+                    "is_error": b.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+                })
+            })
+            .collect();
+        if !trs.is_empty() {
+            batches.push(trs);
+        }
+    }
+    batches.reverse();
+    batches.into_iter().flatten().collect()
 }
 
 fn session_isolation_fp(model_hint: Option<&str>, system_text: Option<&str>) -> String {
@@ -521,23 +534,40 @@ fn extract_session_id(
     format!("sess_{}", &Uuid::new_v4().simple().to_string()[..16])
 }
 
+fn extract_message_text(msg: &Value) -> String {
+    if let Some(s) = msg.get("content").and_then(Value::as_str) {
+        return s.to_owned();
+    }
+    if let Some(blocks) = msg.get("content").and_then(Value::as_array) {
+        return blocks
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    String::new()
+}
+
 fn extract_prompt(body: &Value) -> String {
     if let Some(p) = body.get("prompt").and_then(Value::as_str) {
         return p.to_owned();
     }
-    if let Some(msgs) = body.get("messages").and_then(Value::as_array)
-        && let Some(last) = msgs.last()
-    {
-        if let Some(s) = last.get("content").and_then(Value::as_str) {
-            return s.to_owned();
+    if let Some(msgs) = body.get("messages").and_then(Value::as_array) {
+        for msg in msgs.iter().rev() {
+            let role = msg.get("role").and_then(Value::as_str);
+            if role == Some("assistant") {
+                break;
+            }
+            if role == Some("user") {
+                let text = extract_message_text(msg);
+                if !text.is_empty() {
+                    return text;
+                }
+            }
         }
-        if let Some(blocks) = last.get("content").and_then(Value::as_array) {
-            return blocks
-                .iter()
-                .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|b| b.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n");
+        if let Some(last) = msgs.last() {
+            return extract_message_text(last);
         }
     }
     String::new()
@@ -2984,4 +3014,45 @@ fn build_sse_stream(
     });
 
     futures_util::stream::poll_fn(move |cx| out_rx.poll_recv(cx).map(|opt| opt.map(Ok)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_trailing_tool_results_skips_trailing_system_updates() {
+        let body = json!({
+            "messages": [
+                {"role": "user", "content": "start"},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"},
+                    {"type": "tool_result", "tool_use_id": "toolu_2", "content": "err", "is_error": true}
+                ]},
+                {"role": "system", "content": [{"type": "text", "text": "# Environment update\n - Primary working directory: /a/b"}]}
+            ]
+        });
+        let trs = extract_trailing_tool_results(&body);
+        assert_eq!(trs.len(), 2);
+        assert_eq!(trs[0]["tool_use_id"], "toolu_1");
+        assert_eq!(trs[0]["is_error"], false);
+        assert_eq!(trs[1]["tool_use_id"], "toolu_2");
+        assert_eq!(trs[1]["is_error"], true);
+    }
+
+    #[test]
+    fn extract_trailing_tool_results_stops_at_assistant() {
+        let body = json!({
+            "messages": [
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_old", "name": "Bash", "input": {}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_old", "content": "old"}]},
+                {"role": "assistant", "content": [{"type": "text", "text": "done"}]},
+                {"role": "user", "content": [{"type": "text", "text": "next task"}]},
+                {"role": "system", "content": [{"type": "text", "text": "# Environment update"}]}
+            ]
+        });
+        assert!(extract_trailing_tool_results(&body).is_empty());
+        assert_eq!(extract_prompt(&body), "next task");
+    }
 }
