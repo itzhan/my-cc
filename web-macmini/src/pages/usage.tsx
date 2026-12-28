@@ -155,6 +155,11 @@ export function UsagePage() {
     totalInputAll > 0
       ? Math.round(((usage?.total_cache_read_tokens ?? 0) / totalInputAll) * 100)
       : 0
+  const warmHitPct =
+    usage?.warm_cache_hit_pct != null && Number.isFinite(usage.warm_cache_hit_pct)
+      ? usage.warm_cache_hit_pct
+      : null
+  const warmReqs = usage?.warm_requests ?? 0
   const totalTokens =
     (usage?.total_input_tokens ?? 0) +
     (usage?.total_output_tokens ?? 0) +
@@ -271,7 +276,8 @@ export function UsagePage() {
           <div>
             <h3 className='text-[15px] font-semibold tracking-tight'>使用统计</h3>
             <p className='mt-0.5 text-xs text-muted-foreground'>
-              {activeRangeLabel}消耗汇总 · 缓存读取命中率 {cacheHitPct}%
+              {activeRangeLabel}消耗汇总 · 总体缓存命中率 {cacheHitPct}% · 非首轮命中率{' '}
+              {warmHitPct != null ? `${warmHitPct.toFixed(1)}%` : '—'}
             </p>
           </div>
           <div className='inline-flex gap-1 rounded-xl bg-muted/60 p-1'>
@@ -292,7 +298,7 @@ export function UsagePage() {
           </div>
         </div>
 
-        <div className='mb-5 grid gap-3 sm:grid-cols-3'>
+        <div className='mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
           <div className='rounded-2xl bg-muted/40 px-4 py-3.5'>
             <div className='text-xs text-muted-foreground'>总消耗金额</div>
             <div className='mt-1 text-xl font-semibold tracking-tight tabular-nums'>
@@ -312,6 +318,25 @@ export function UsagePage() {
             <div className='text-xs text-muted-foreground'>总 Token 数</div>
             <div className='mt-1 text-xl font-semibold tracking-tight tabular-nums'>
               {totalTokens.toLocaleString()}
+            </div>
+          </div>
+          <div className='rounded-2xl bg-muted/40 px-4 py-3.5'>
+            <div className='text-xs text-muted-foreground'>非首轮缓存命中率</div>
+            <div
+              className={`mt-1 text-xl font-semibold tracking-tight tabular-nums ${
+                warmHitPct == null
+                  ? ''
+                  : warmHitPct >= 90
+                    ? 'text-[#12a150] dark:text-[#45d483]'
+                    : warmHitPct >= 70
+                      ? 'text-[#c4841d] dark:text-[#f7b750]'
+                      : 'text-[#f31260]'
+              }`}
+            >
+              {warmHitPct != null ? `${warmHitPct.toFixed(1)}%` : '—'}
+              <span className='ml-2 text-xs font-normal text-muted-foreground'>
+                {warmReqs} 轮非首轮
+              </span>
             </div>
           </div>
         </div>

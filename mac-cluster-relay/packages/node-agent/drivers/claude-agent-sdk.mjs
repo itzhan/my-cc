@@ -682,6 +682,7 @@ export class ClaudeAgentSdkSession {
   }
 
   runTurn(payload, emit) {
+    const hadResumeUuid = Boolean(this.cliSessionUuid)
     const wasWarm = this._ensureStarted(payload)
     this._resetTurnState()
 
@@ -691,7 +692,9 @@ export class ClaudeAgentSdkSession {
         emit,
         finish: resolve,
       }
-      const text = extractTextFromPayload(payload, !wasWarm)
+      // When restarting with a persisted `cliSessionUuid`, the SDK uses `--resume` so we must
+      // NOT prepend `[Conversation history replay]` on top of the resumed session history.
+      const text = extractTextFromPayload(payload, !wasWarm && !hadResumeUuid)
       try {
         this._pump.push({
           type: 'user',

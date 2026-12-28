@@ -189,6 +189,12 @@ async fn main() {
                             .get("log_retention_days")
                             .and_then(serde_json::Value::as_u64)
                             .unwrap_or(30) as u32,
+                        aux_haiku_pool_id: v
+                            .get("aux_haiku_pool_id")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_owned(),
                     })
                 })
                 .unwrap_or_default();

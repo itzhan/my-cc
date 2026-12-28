@@ -161,6 +161,10 @@ pub struct GeneralSettings {
     pub site_name: String,
     pub default_model: String,
     pub log_retention_days: u32,
+    /// Optional auxiliary pool ID for high-frequency `haiku` background calls.
+    /// Empty string disables splitting and keeps calls on the caller's pool.
+    #[serde(default)]
+    pub aux_haiku_pool_id: String,
 }
 
 impl Default for GeneralSettings {
@@ -169,6 +173,7 @@ impl Default for GeneralSettings {
             site_name: "Mac mini 集群控制台".to_owned(),
             default_model: "claude-sonnet-5-6".to_owned(),
             log_retention_days: 30,
+            aux_haiku_pool_id: String::new(),
         }
     }
 }
@@ -273,6 +278,8 @@ pub struct UsageReport {
     pub total_cache_read_tokens: u64,
     pub total_cache_create_tokens: u64,
     pub total_cache_create_1h_tokens: u64,
+    pub warm_requests: u64,
+    pub warm_cache_hit_pct: Option<f64>,
     pub total_cost_usd: f64,
     pub avg_duration_ms: u64,
     pub rpm_1m: u64,
@@ -1045,7 +1052,10 @@ impl PgStore {
                     COUNT(*) FILTER (WHERE ts_ms >= $3)::BIGINT,
                     COALESCE(SUM(cost_usd) FILTER (WHERE ts_ms >= $3), 0)::DOUBLE PRECISION,
                     COUNT(*) FILTER (WHERE ts_ms >= $4 AND ts_ms <= $5)::BIGINT,
-                    COALESCE(SUM(cost_usd) FILTER (WHERE ts_ms >= $4 AND ts_ms <= $5), 0)::DOUBLE PRECISION
+                    COALESCE(SUM(cost_usd) FILTER (WHERE ts_ms >= $4 AND ts_ms <= $5), 0)::DOUBLE PRECISION,
+                    COUNT(*) FILTER (WHERE ts_ms >= $1 AND cache_read_tokens > 0)::BIGINT,
+                    COALESCE(SUM(cache_read_tokens) FILTER (WHERE ts_ms >= $1 AND cache_read_tokens > 0), 0)::BIGINT,
+                    COALESCE(SUM(input_tokens + cache_read_tokens + cache_create_tokens) FILTER (WHERE ts_ms >= $1 AND cache_read_tokens > 0), 0)::BIGINT
                  FROM request_logs",
                 &[&range_start, &since_1m, &today_start, &yday_start, &yday_same],
             )
@@ -1168,6 +1178,9 @@ impl PgStore {
         let today_cost_usd = agg.get::<_, f64>(12);
         let yesterday_requests = (agg.get::<_, i64>(13)).max(0) as u64;
         let yesterday_cost_usd = agg.get::<_, f64>(14);
+        let warm_requests = (agg.get::<_, i64>(15)).max(0) as u64;
+        let warm_cache_read = (agg.get::<_, i64>(16)).max(0) as u64;
+        let warm_total_in = (agg.get::<_, i64>(17)).max(0) as u64;
         let pct_delta = |cur: f64, prev: f64| -> f64 {
             if prev <= 0.0 {
                 if cur > 0.0 { 100.0 } else { 0.0 }
@@ -1187,6 +1200,8 @@ impl PgStore {
             total_cache_read_tokens: (agg.get::<_, i64>(5)).max(0) as u64,
             total_cache_create_tokens: (agg.get::<_, i64>(6)).max(0) as u64,
             total_cache_create_1h_tokens: (agg.get::<_, i64>(7)).max(0) as u64,
+            warm_requests,
+            warm_cache_hit_pct: (warm_total_in > 0).then(|| (warm_cache_read as f64 / warm_total_in as f64) * 100.0),
             total_cost_usd: agg.get::<_, f64>(8),
             avg_duration_ms: (agg.get::<_, i64>(9)).max(0) as u64,
             rpm_1m: (agg.get::<_, i64>(10)).max(0) as u64,

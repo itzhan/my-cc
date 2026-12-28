@@ -1061,6 +1061,8 @@ pub struct LiveNodeSnapshot {
     pub weight_tier: u16,
     pub sub_weight: u16,
     pub quota_util_5h_pct: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_reset_5h_at_ms: Option<u64>,
     pub quota_util_7d_pct: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_reset_7d_at_ms: Option<u64>,

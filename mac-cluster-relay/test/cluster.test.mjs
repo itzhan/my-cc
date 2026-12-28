@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 import { ErrorClass, TurnEventKind } from '../packages/protocol/frames.mjs'
 import { createGatewayServer } from '../packages/gateway/server.mjs'
 import { NodeAgent } from '../packages/node-agent/agent.mjs'
 import { buildCleanClaudeEnv } from '../packages/node-agent/env.mjs'
+import { LocalSessionPool } from '../packages/node-agent/session-pool.mjs'
 import { Vm2ApiScheduler } from '../packages/platform-scheduler/engine.mjs'
 import {
   ClaudeAgentSdkSession,
@@ -400,4 +404,56 @@ test('claude-agent-sdk preserves tool_result resume when trailing role:system me
   const warmText = extractTextFromPayload(warmFollowUp, false)
   assert.match(warmText, /next task/)
   assert.match(warmText, /# Environment update/)
+})
+
+test('LocalSessionPool persists sessionId -> cliSessionUuid across restarts and prunes expired/closed entries', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-sessmap-'))
+  const mapPath = path.join(tmpDir, 'session-map.json')
+  try {
+    const pool1 = new LocalSessionPool({ nodeId: 'mini-p1', driver: 'mock', sessionMapPath: mapPath })
+    const frames = []
+    await pool1.runTurn(
+      { request_id: 'r1', session_id: 'sess-keep', prompt: 'hello', tool_mode: 'local' },
+      (f) => frames.push(f),
+    )
+    const uuid1 = pool1.sessions.get('sess-keep')?.cliSessionUuid
+    assert.ok(uuid1)
+
+    // Inject an expired entry directly to verify TTL pruning on load.
+    const raw = JSON.parse(fs.readFileSync(mapPath, 'utf8'))
+    raw.sessions['sess-expired'] = {
+      cliSessionUuid: 'expired-uuid',
+      toolMode: 'remote',
+      lastActiveMs: Date.now() - 8 * 24 * 60 * 60_000,
+      cwd: '/tmp/expired',
+    }
+    fs.writeFileSync(mapPath, JSON.stringify(raw))
+    await pool1.shutdown()
+
+    // Shutdown persists live sessions; re-inject expired entry before constructing pool2.
+    const raw2 = JSON.parse(fs.readFileSync(mapPath, 'utf8'))
+    raw2.sessions['sess-expired'] = {
+      cliSessionUuid: 'expired-uuid',
+      toolMode: 'remote',
+      lastActiveMs: Date.now() - 8 * 24 * 60 * 60_000,
+      cwd: '/tmp/expired',
+    }
+    fs.writeFileSync(mapPath, JSON.stringify(raw2))
+
+    const pool2 = new LocalSessionPool({ nodeId: 'mini-p1', driver: 'mock', sessionMapPath: mapPath })
+    const restored = pool2.sessions.get('sess-keep')
+    assert.ok(restored)
+    assert.equal(restored.cliSessionUuid, uuid1)
+    assert.equal(restored.state, 'parked')
+    assert.equal(pool2.sessions.has('sess-expired'), false)
+
+    await pool2.closeSession('sess-keep')
+    await pool2.shutdown()
+
+    const pool3 = new LocalSessionPool({ nodeId: 'mini-p1', driver: 'mock', sessionMapPath: mapPath })
+    assert.equal(pool3.sessions.has('sess-keep'), false)
+    await pool3.shutdown()
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
 })

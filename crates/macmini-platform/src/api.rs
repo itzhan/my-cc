@@ -927,6 +927,7 @@ async fn handle_api_overview(State(state): State<AppState>, headers: HeaderMap) 
     let mut sum_7d = 0.0_f64;
     let mut peak_7d = 0.0_f64;
     let mut quota_samples = 0u64;
+    let mut min_reset_5h: Option<u64> = None;
     let mut min_reset_7d: Option<u64> = None;
 
     for n in &snap.nodes {
@@ -954,6 +955,9 @@ async fn handle_api_overview(State(state): State<AppState>, headers: HeaderMap) 
                 || reason_lc.contains("credential"));
         if !n.permanent_unschedulable && n.enabled {
             valid_count += 1;
+            if let Some(r5) = n.quota_reset_5h_at_ms {
+                min_reset_5h = Some(min_reset_5h.map_or(r5, |cur| cur.min(r5)));
+            }
             if let Some(r7) = n.quota_reset_7d_at_ms {
                 min_reset_7d = Some(min_reset_7d.map_or(r7, |cur| cur.min(r7)));
             }
@@ -1093,6 +1097,7 @@ async fn handle_api_overview(State(state): State<AppState>, headers: HeaderMap) 
             "max_concurrency": max_conc_sum,
             "util_5h_avg_pct": (quota_samples > 0).then(|| ((sum_5h / quota_samples as f64) * 10.0).round() / 10.0),
             "util_5h_peak_pct": (quota_samples > 0).then(|| (peak_5h * 10.0).round() / 10.0),
+            "reset_5h_at_ms": min_reset_5h,
             "util_7d_avg_pct": (quota_samples > 0).then(|| ((sum_7d / quota_samples as f64) * 10.0).round() / 10.0),
             "util_7d_peak_pct": (quota_samples > 0).then(|| (peak_7d * 10.0).round() / 10.0),
             "reset_7d_at_ms": min_reset_7d,
@@ -1981,6 +1986,7 @@ struct GeneralSettingsPatch {
     site_name: Option<String>,
     default_model: Option<String>,
     log_retention_days: Option<u32>,
+    aux_haiku_pool_id: Option<String>,
 }
 
 async fn handle_api_settings_set(
@@ -2002,6 +2008,9 @@ async fn handle_api_settings_set(
             }
             if let Some(days) = g.log_retention_days {
                 cur.log_retention_days = days.clamp(1, 365);
+            }
+            if let Some(aux_pool) = g.aux_haiku_pool_id {
+                cur.aux_haiku_pool_id = aux_pool.trim().to_owned();
             }
             cur.clone()
         };
@@ -2618,6 +2627,21 @@ async fn handle_turn_dispatch(
                 .map(str::to_owned)
         })
         .unwrap_or(fallback_default);
+    // Optional split for high-frequency `haiku` background calls.
+    // Disabled (no-op) when `aux_haiku_pool_id` is empty.
+    let aux_haiku_pool = state
+        .general_settings
+        .read()
+        .aux_haiku_pool_id
+        .trim()
+        .to_owned();
+    if !aux_haiku_pool.is_empty()
+        && ai_route.pool_id.is_none()
+        && model.to_ascii_lowercase().contains("haiku")
+    {
+        pool_id = aux_haiku_pool.clone();
+        allowed_pool_ids = vec![aux_haiku_pool];
+    }
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
 
     let system_mode = body

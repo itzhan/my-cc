@@ -23,6 +23,9 @@ export class LocalSessionPool {
     pausedToolTimeoutMs = Number(process.env.REMOTE_TOOL_TIMEOUT_MS || 10 * 60_000),
     maxPausedSessions = Number(process.env.MAX_PAUSED_SESSIONS || 24),
     workspaceRoot = path.join(os.homedir(), '.mac-relay', 'workspaces'),
+    sessionMapPath = undefined,
+    sessionMapTtlMs = 7 * 24 * 60 * 60_000,
+    maxPersistedSessions = 500,
     driver = 'claude', // 'agent-sdk' | 'claude' | 'mock'
     driverOptions = {},
     ringBufferSize = 128,
@@ -33,6 +36,14 @@ export class LocalSessionPool {
     this.pausedToolTimeoutMs = Math.max(10_000, pausedToolTimeoutMs)
     this.maxPausedSessions = Math.max(1, maxPausedSessions)
     this.workspaceRoot = workspaceRoot
+    this.sessionMapPath =
+      sessionMapPath !== undefined
+        ? sessionMapPath
+        : driver === 'claude' || driver === 'agent-sdk'
+          ? path.join(path.dirname(workspaceRoot), 'session-map.json')
+          : null
+    this.sessionMapTtlMs = Math.max(60_000, sessionMapTtlMs)
+    this.maxPersistedSessions = Math.max(10, maxPersistedSessions)
     this.driver = driver
     this.driverOptions = driverOptions
     this.ringBufferSize = ringBufferSize
@@ -43,8 +54,86 @@ export class LocalSessionPool {
     this.authRequired = false
     this.lastQuota = {}
 
+    this._loadSessionMap()
+
     this._sweeper = setInterval(() => this.parkIdleSessions(), Math.min(30_000, Math.max(100, Math.min(idleTtlMs, pausedToolTimeoutMs) / 2)))
     this._sweeper.unref?.()
+  }
+
+  _loadSessionMap() {
+    if (!this.sessionMapPath) return
+    try {
+      if (!fs.existsSync(this.sessionMapPath)) return
+      const raw = JSON.parse(fs.readFileSync(this.sessionMapPath, 'utf8'))
+      const entries = raw?.sessions && typeof raw.sessions === 'object' ? raw.sessions : raw
+      if (!entries || typeof entries !== 'object') return
+      const cutoff = Date.now() - this.sessionMapTtlMs
+      const list = []
+      for (const [sessionId, item] of Object.entries(entries)) {
+        if (!sessionId || !item || typeof item !== 'object') continue
+        const cliUuid = typeof item.cliSessionUuid === 'string' ? item.cliSessionUuid.trim() : ''
+        if (!cliUuid) continue
+        const lastActiveMs = Number(item.lastActiveMs) || 0
+        if (lastActiveMs > 0 && lastActiveMs < cutoff) continue
+        list.push({
+          sessionId,
+          cliSessionUuid: cliUuid,
+          toolMode: item.toolMode === 'remote' ? 'remote' : 'local',
+          lastActiveMs: lastActiveMs || Date.now(),
+          cwd: typeof item.cwd === 'string' && item.cwd ? item.cwd : this._ensureWorkspace(sessionId),
+        })
+      }
+      list.sort((a, b) => b.lastActiveMs - a.lastActiveMs)
+      for (const item of list.slice(0, this.maxPersistedSessions)) {
+        this.sessions.set(item.sessionId, {
+          sessionId: item.sessionId,
+          cliSessionUuid: item.cliSessionUuid,
+          state: 'parked',
+          toolMode: item.toolMode,
+          driver: null,
+          activeRequestId: null,
+          lastActiveMs: item.lastActiveMs,
+          cwd: item.cwd,
+        })
+      }
+    } catch (err) {
+      console.warn(`[session-pool] failed to load session map: ${err?.message || err}`)
+    }
+  }
+
+  _persistSessionMap() {
+    if (!this.sessionMapPath) return
+    try {
+      const cutoff = Date.now() - this.sessionMapTtlMs
+      const list = []
+      for (const rec of this.sessions.values()) {
+        if (!rec?.cliSessionUuid) continue
+        if (rec.lastActiveMs > 0 && rec.lastActiveMs < cutoff) continue
+        list.push({
+          sessionId: rec.sessionId,
+          cliSessionUuid: rec.cliSessionUuid,
+          toolMode: rec.toolMode || 'local',
+          lastActiveMs: rec.lastActiveMs || Date.now(),
+          cwd: rec.cwd || '',
+        })
+      }
+      list.sort((a, b) => b.lastActiveMs - a.lastActiveMs)
+      const sessions = {}
+      for (const item of list.slice(0, this.maxPersistedSessions)) {
+        sessions[item.sessionId] = {
+          cliSessionUuid: item.cliSessionUuid,
+          toolMode: item.toolMode,
+          lastActiveMs: item.lastActiveMs,
+          cwd: item.cwd,
+        }
+      }
+      fs.mkdirSync(path.dirname(this.sessionMapPath), { recursive: true, mode: 0o700 })
+      const tmp = `${this.sessionMapPath}.tmp.${process.pid}`
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, sessions }, null, 2), { mode: 0o600 })
+      fs.renameSync(tmp, this.sessionMapPath)
+    } catch (err) {
+      console.warn(`[session-pool] failed to persist session map: ${err?.message || err}`)
+    }
   }
 
   _ensureWorkspace(sessionId) {
@@ -202,7 +291,12 @@ export class LocalSessionPool {
       record.toolMode = requestedToolMode
       if (record.state === 'paused_tool') {
         record.cliSessionUuid = null
+        this._persistSessionMap()
       }
+    }
+
+    if (record.cwd && (this.driver === 'claude' || this.driver === 'agent-sdk')) {
+      fs.mkdirSync(record.cwd, { recursive: true, mode: 0o700 })
     }
 
     if (!record.driver || !record.driver.alive) {
@@ -238,8 +332,10 @@ export class LocalSessionPool {
       if (ev.kind === TurnEventKind.ERROR && ev.payload?.error_class === ErrorClass.AUTH_ERROR) {
         this.authRequired = true
       }
-      if (ev.payload?.cli_session_uuid) {
+      if (ev.payload?.cli_session_uuid && ev.payload.cli_session_uuid !== record.cliSessionUuid) {
         record.cliSessionUuid = ev.payload.cli_session_uuid
+        record.lastActiveMs = Date.now()
+        this._persistSessionMap()
       }
       sendFrame(frame)
     }
@@ -344,8 +440,10 @@ export class LocalSessionPool {
       if (ev.kind === TurnEventKind.ERROR && ev.payload?.error_class === ErrorClass.AUTH_ERROR) {
         this.authRequired = true
       }
-      if (ev.payload?.cli_session_uuid) {
+      if (ev.payload?.cli_session_uuid && ev.payload.cli_session_uuid !== record.cliSessionUuid) {
         record.cliSessionUuid = ev.payload.cli_session_uuid
+        record.lastActiveMs = Date.now()
+        this._persistSessionMap()
       }
       sendFrame(frame)
     }
@@ -374,6 +472,7 @@ export class LocalSessionPool {
         record.driver = null
         record.cliSessionUuid = null
         record.state = 'cold'
+        this._persistSessionMap()
         return this.runTurn({ ...payload, tool_mode: this._resolveToolMode(payload) }, sendFrame)
       }
       emitDirect(1, TurnEventKind.ERROR, {
@@ -400,6 +499,7 @@ export class LocalSessionPool {
     await record.driver?.close()
     record.driver = null
     this.sessions.delete(sessionId)
+    this._persistSessionMap()
     return true
   }
 
@@ -421,6 +521,7 @@ export class LocalSessionPool {
 
   async shutdown() {
     clearInterval(this._sweeper)
+    this._persistSessionMap()
     for (const record of this.sessions.values()) {
       await record.driver?.close()
     }

@@ -106,6 +106,7 @@ export function OverviewPage({
     max_concurrency: 0,
     util_5h_avg_pct: null,
     util_5h_peak_pct: null,
+    reset_5h_at_ms: null,
     util_7d_avg_pct: null,
     util_7d_peak_pct: null,
     reset_7d_at_ms: null,
@@ -267,7 +268,9 @@ export function OverviewPage({
             <p className='mt-2 text-[11px] text-muted-foreground tabular-nums'>
               {quota.valid_count === 0
                 ? '无有效节点凭证'
-                : `均值 ${fmtPct(quota.util_5h_avg_pct)} · 峰值 ${fmtPct(quota.util_5h_peak_pct)}`}
+                : `均值 ${fmtPct(quota.util_5h_avg_pct)} · 峰值 ${fmtPct(quota.util_5h_peak_pct)}${
+                    quota.reset_5h_at_ms ? ` · 重置 ${formatRelative(quota.reset_5h_at_ms)}` : ''
+                  }`}
             </p>
           </div>
 

@@ -333,6 +333,33 @@ export function LogsPage({
         },
       },
       {
+        id: 'cache_hit',
+        header: '命中率',
+        cell: ({ row }) => {
+          const r = row.original
+          const cc = r.cache_create_tokens ?? 0
+          const totalIn = r.input_tokens + r.cache_read_tokens + cc
+          if (totalIn <= 0) {
+            return <span className='text-xs text-muted-foreground'>—</span>
+          }
+          if (r.cache_read_tokens <= 0) {
+            return (
+              <span className='rounded-full bg-muted/70 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground'>
+                首轮
+              </span>
+            )
+          }
+          const pct = (r.cache_read_tokens / totalIn) * 100
+          const cls =
+            pct >= 90 ? 'pill-soft-ok' : pct >= 70 ? 'pill-soft-warn' : 'pill-soft-bad'
+          return (
+            <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${cls}`}>
+              {pct.toFixed(1)}%
+            </span>
+          )
+        },
+      },
+      {
         id: 'cost',
         header: '费用',
         cell: ({ row }) => (

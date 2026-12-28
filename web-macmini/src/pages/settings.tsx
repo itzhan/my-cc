@@ -90,6 +90,7 @@ export function SettingsPage() {
     site_name: 'Mac mini 集群控制台',
     default_model: 'claude-sonnet-5-6',
     log_retention_days: 30,
+    aux_haiku_pool_id: '',
   })
   const [overrides, setOverrides] = useState<Record<string, ModelPrice>>({})
   const [syncUrl, setSyncUrl] = useState('')
@@ -427,6 +428,17 @@ export function SettingsPage() {
                   })
                 }
                 className='h-10 rounded-xl border-transparent bg-muted/60 tabular-nums focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-primary/20'
+              />
+            </div>
+            <div className='grid gap-1.5 sm:col-span-2'>
+              <Label className='text-xs text-muted-foreground'>
+                Haiku 辅助分流号池 ID（可选，留空则与主会话共用当前号池）
+              </Label>
+              <Input
+                value={general.aux_haiku_pool_id || ''}
+                onChange={(e) => setGeneral({ ...general, aux_haiku_pool_id: e.target.value })}
+                placeholder='例如 aux-haiku（仅在已创建独立辅助号池时填写）'
+                className='h-10 rounded-xl border-transparent bg-muted/60 font-mono text-xs focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-primary/20'
               />
             </div>
             <div className='flex items-end'>

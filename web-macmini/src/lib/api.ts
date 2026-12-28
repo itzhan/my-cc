@@ -249,6 +249,7 @@ export interface OverviewResponse {
     max_concurrency: number
     util_5h_avg_pct: number | null
     util_5h_peak_pct: number | null
+    reset_5h_at_ms: number | null
     util_7d_avg_pct: number | null
     util_7d_peak_pct: number | null
     reset_7d_at_ms: number | null
@@ -266,6 +267,8 @@ export interface UsageReport {
   total_cache_read_tokens: number
   total_cache_create_tokens: number
   total_cache_create_1h_tokens: number
+  warm_requests?: number
+  warm_cache_hit_pct?: number | null
   total_cost_usd: number
   avg_duration_ms: number
   rpm_1m: number
@@ -286,6 +289,7 @@ export interface GeneralSettings {
   site_name: string
   default_model: string
   log_retention_days: number
+  aux_haiku_pool_id?: string
 }
 
 export interface TenantKeyView {

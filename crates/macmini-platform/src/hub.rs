@@ -13,10 +13,10 @@ use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use scheduler_core::SchedulerEngine;
 use scheduler_proto::{
-    BackendNodeConfig, ConfigSnapshot, ConfigSyncRequest, ErrorClass, IntraTierStrategy,
-    MainPoolKind, MemberRole, NodeCapacityConfig, NodeKey, NodeTelemetryUpdate, NodeType,
-    PoolConfig, PoolMemberConfig, Provider, ProviderScope, TelemetryBatchRequest, TelemetrySource,
-    WeightTierMode,
+    AnthropicQuotaPolicy, BackendNodeConfig, ConfigSnapshot, ConfigSyncRequest, ErrorClass,
+    IntraTierStrategy, MainPoolKind, MemberRole, NodeCapacityConfig, NodeKey, NodeTelemetryUpdate,
+    NodeType, PoolConfig, PoolMemberConfig, Provider, ProviderScope, TelemetryBatchRequest,
+    TelemetrySource, WeightTierMode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -813,6 +813,7 @@ impl NodeHub {
                 ..Default::default()
             }],
             nodes: Vec::new(),
+            anthropic_quota: Some(AnthropicQuotaPolicy::default()),
             ..Default::default()
         }
     }
@@ -887,6 +888,7 @@ impl NodeHub {
             config_version: ver,
             pools,
             nodes,
+            anthropic_quota: Some(AnthropicQuotaPolicy::default()),
             ..Default::default()
         };
 
